@@ -1,0 +1,9 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Tycho DS in nested jar
+Bundle-SymbolicName: tycho.ds.nestedjar
+Bundle-Version: 1.0.0.qualifier
+Bundle-ClassPath: bin.jar
+Bundle-RequiredExecutionEnvironment: JavaSE-17
+Service-Component: OSGI-INF/tycho.ds.nestedjar.NestedJarComponent.xml
+Bundle-ActivationPolicy: lazy

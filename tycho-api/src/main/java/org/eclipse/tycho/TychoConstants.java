@@ -67,6 +67,12 @@ public interface TychoConstants {
 
     static final String CTX_EXECUTION_ENVIRONMENT_CONFIGURATION = CTX_BASENAME + "/executionEnvironmentConfiguration";
 
+    /**
+     * Stores a {@code List<File>} of directories whose content is packaged at the root of the
+     * bundle, next to the output folder of the {@code .} classpath entry.
+     */
+    static final String CTX_ADDITIONAL_BUNDLE_ROOT_DIRECTORIES = CTX_BASENAME + "/additionalBundleRootDirectories";
+
     static final String CTX_DEPENDENCY_WALKER = CTX_BASENAME + "/dependencyWalker";
     static final String CTX_DEPENDENCY_SEEDS = CTX_BASENAME + "/dependencySeeds";
 

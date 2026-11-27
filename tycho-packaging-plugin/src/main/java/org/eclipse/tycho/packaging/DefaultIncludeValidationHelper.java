@@ -85,6 +85,10 @@ public class DefaultIncludeValidationHelper implements IncludeValidationHelper {
 					continue;
 				}
 			}
+			if (AdditionalBundleRootDirectories.of(project).stream()
+					.anyMatch(directory -> checkDir(directory, nonMatchingIncludes, includePattern))) {
+				continue;
+			}
 			nonMatchingIncludes.add(includePattern);
 		}
 		if (nonMatchingIncludes.size() > 0) {

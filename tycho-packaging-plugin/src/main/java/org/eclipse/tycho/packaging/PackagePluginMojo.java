@@ -285,6 +285,11 @@ public class PackagePluginMojo extends AbstractTychoPackagingMojo {
 					}
 				}
 			}
+			for (File bundleRootDirectory : AdditionalBundleRootDirectories.of(project)) {
+				if (bundleRootDirectory.isDirectory()) {
+					archiver.getArchiver().addDirectory(bundleRootDirectory, "");
+				}
+			}
 			// 3. handle nested jars and included resources
 			checkBinIncludesExist(buildProperties, binIncludesIgnoredForValidation.toArray(new String[0]));
 			// 4. check DS files exits...
@@ -333,8 +338,17 @@ public class PackagePluginMojo extends AbstractTychoPackagingMojo {
 		if (outputRelative.isFile()) {
 			return;
 		}
-		String message = "Component definition " + component + " not found! Neither "
-				+ projectRelative.getAbsolutePath() + " nor " + outputRelative.getAbsolutePath() + " exists.";
+		StringBuilder checkedLocations = new StringBuilder(projectRelative.getAbsolutePath()).append(" nor ")
+				.append(outputRelative.getAbsolutePath());
+		for (File bundleRootDirectory : AdditionalBundleRootDirectories.of(project)) {
+			File bundleRootRelative = new File(bundleRootDirectory, component);
+			if (bundleRootRelative.isFile()) {
+				return;
+			}
+			checkedLocations.append(" nor ").append(bundleRootRelative.getAbsolutePath());
+		}
+		String message = "Component definition " + component + " not found! Neither " + checkedLocations
+				+ " exists.";
 		if (strictBinIncludes) {
 			throw new MojoExecutionException(message);
 		}

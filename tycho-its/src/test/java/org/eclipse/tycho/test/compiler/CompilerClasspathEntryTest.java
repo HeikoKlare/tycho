@@ -16,9 +16,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.jar.JarInputStream;
 import java.util.stream.Collectors;
 
 import org.apache.maven.it.VerificationException;
@@ -97,6 +101,40 @@ public class CompilerClasspathEntryTest extends AbstractTychoIntegrationTest {
 		verifier.verifyErrorFreeLog();
 		Path generated = Path.of(verifier.getBasedir(), "plugin.a/target/classes/OSGI-INF");
 		assertTrue(Files.isRegularFile(generated.resolve("foo.bar.MyComponent.xml")));
+	}
+
+	@Test
+	public void testDSComponentsAtBundleRootWhenClassesAreInNestedJar() throws Exception {
+		Verifier verifier = getVerifier("ds.nestedJar", true, true);
+		verifier.executeGoals(List.of("clean", "verify"));
+		verifier.verifyErrorFreeLog();
+		assertDSComponentAtBundleRootOnly(verifier);
+	}
+
+	@Test
+	public void testDSPathLeavingOutputFolderStaysRelativeToOutputFolderWhenClassesAreInNestedJar() throws Exception {
+		Verifier verifier = getVerifier("ds.nestedJar", true, true);
+		verifier.addCliOption("-Ppath-outside-output-folder");
+		verifier.executeGoals(List.of("clean", "verify"));
+		verifier.verifyErrorFreeLog();
+		assertTrue(new File(verifier.getBasedir(), "OSGI-INF/tycho.ds.nestedjar.NestedJarComponent.xml").isFile());
+		assertDSComponentAtBundleRootOnly(verifier);
+	}
+
+	private void assertDSComponentAtBundleRootOnly(Verifier verifier) throws Exception {
+		String component = "OSGI-INF/tycho.ds.nestedjar.NestedJarComponent.xml";
+		File bundle = new File(verifier.getBasedir(), "target/tycho.ds.nestedjar-1.0.0-SNAPSHOT.jar");
+		try (JarFile jar = new JarFile(bundle)) {
+			// SCR resolves Service-Component entries at the bundle root, never inside a jar on the Bundle-ClassPath
+			assertTrue(jar.getEntry(component) != null, component + " missing at the root of " + bundle);
+			JarEntry nestedJar = jar.getJarEntry("bin.jar");
+			assertTrue(nestedJar != null, "bin.jar missing in " + bundle);
+			try (InputStream in = jar.getInputStream(nestedJar); JarInputStream nested = new JarInputStream(in)) {
+				for (JarEntry entry = nested.getNextJarEntry(); entry != null; entry = nested.getNextJarEntry()) {
+					assertFalse(entry.getName().startsWith("OSGI-INF/"), entry.getName() + " packed into bin.jar");
+				}
+			}
+		}
 	}
 
 	@Test

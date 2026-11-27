@@ -14,8 +14,11 @@ package org.eclipse.tycho.ds;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import javax.inject.Inject;
 
@@ -33,12 +36,14 @@ import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
 import org.eclipse.tycho.ClasspathEntry;
 import org.eclipse.tycho.ReactorProject;
+import org.eclipse.tycho.TychoConstants;
 import org.eclipse.tycho.classpath.ClasspathContributor;
 import org.eclipse.tycho.core.DeclarativeServicesConfiguration;
 import org.eclipse.tycho.core.TychoProject;
 import org.eclipse.tycho.core.TychoProjectManager;
 import org.eclipse.tycho.core.osgitools.DefaultReactorProject;
 import org.eclipse.tycho.core.osgitools.OsgiBundleProject;
+import org.eclipse.tycho.core.osgitools.project.BuildOutputJar;
 import org.eclipse.tycho.helper.PluginRealmHelper;
 import org.osgi.framework.Version;
 
@@ -54,8 +59,9 @@ import aQute.bnd.osgi.Resource;
  * OSGi Declarative Services component description XMLs</a> based on <a href=
  * "https://docs.osgi.org/javadoc/osgi.cmpn/8.0.0/org/osgi/service/component/annotations/package-summary.html">OSGi
  * DS annotations</a> in the {@code process-classes} phase. The generated
- * component description XMLs end up in {@code project.build.outputDirectory}
- * below the given {@link DeclarativeServicesMojo#path}. This mojo uses
+ * component description XMLs end up below the given
+ * {@link DeclarativeServicesMojo#path} at the root of the bundle, unless the
+ * path leads outside of the bundle root (see {@link DeclarativeServicesMojo#path}). This mojo uses
  * <a href="https://bnd.bndtools.org/">Bnd</a> under the hood.
  */
 @Mojo(name = "declarative-services", defaultPhase = LifecyclePhase.PROCESS_CLASSES, requiresDependencyResolution = ResolutionScope.COMPILE, threadSafe = true)
@@ -63,6 +69,7 @@ public class DeclarativeServicesMojo extends AbstractMojo {
 
 	public static final String CONTEXT_KEY_MANIFEST_HEADER = "DeclarativeServicesMojoHeader";
 	public static final String SERVICE_COMPONENT_HEADER = "Service-Component";
+	private static final String BUNDLE_ROOT_DIRECTORY = "ds-bundle-root";
 	/**
 	 * Controls if the DS components annotations are made available on the
 	 * compile-classpath, this means no explicit import is required.
@@ -99,8 +106,13 @@ public class DeclarativeServicesMojo extends AbstractMojo {
 	private boolean skip = false;
 
 	/**
-	 * The desired path where to place component definitions. If it is given as
-	 * relative path it is relative to {@code project.build.outputDirectory}.
+	 * The desired path where to place component definitions, relative to the
+	 * root of the bundle. If the classes are packaged at the bundle root (the
+	 * {@code .} classpath entry), the definitions are generated into
+	 * {@code project.build.outputDirectory}. If the classes are packaged into a
+	 * nested jar or below a folder, they are generated into a separate folder
+	 * that is packaged at the bundle root, unless the path leads outside of it,
+	 * in which case it stays relative to {@code project.build.outputDirectory}.
 	 */
 	@Parameter(property = "tycho.ds.path", defaultValue = DeclarativeServiceConfigurationReader.DEFAULT_PATH)
 	private String path = "OSGI-INF";
@@ -158,7 +170,8 @@ public class DeclarativeServicesMojo extends AbstractMojo {
 						+ " to generate component definitions");
 				boolean isDs12 = dsVersion.getMajor() == 1 && dsVersion.getMinor() == 2;
 				String childPath = configuration.getPath();
-				File targetDirectory = new File(outputDirectory, childPath);
+				ReactorProject reactorProject = DefaultReactorProject.adapt(project);
+				File targetDirectory = prepareTargetDirectory(bundleProject, reactorProject, outputDirectory, childPath);
 				File projectBaseDir = new File(project.getBasedir(), childPath);
 				try (Jar mavenProjectJar = new Jar(project.getName(), outputDirectory, null);
 						Analyzer analyzer = new Analyzer(mavenProjectJar)) {
@@ -167,7 +180,6 @@ public class DeclarativeServicesMojo extends AbstractMojo {
 						// clear any existing entries
 						directory.clear();
 					}
-					ReactorProject reactorProject = DefaultReactorProject.adapt(project);
 					List<ClasspathEntry> classpath = bundleProject.getClasspath(reactorProject);
 					for (ClasspathEntry entry : classpath) {
 						List<File> locations = entry.getLocations();
@@ -256,6 +268,38 @@ public class DeclarativeServicesMojo extends AbstractMojo {
 				throw new MojoFailureException("Generation of DS components failed: " + e.getMessage(), e);
 			}
 		}
+	}
+
+	/**
+	 * SCR looks up component descriptions at the bundle root, so they must not be packaged with
+	 * classes that end up in a nested jar or below a folder prefix. For such bundles, the separate
+	 * folder is registered for packaging at the bundle root.
+	 */
+	private File prepareTargetDirectory(OsgiBundleProject bundleProject, ReactorProject reactorProject,
+			File outputDirectory, String childPath) {
+		File outputRelativeTarget = new File(outputDirectory, childPath);
+		Optional<BuildOutputJar> outputJar = bundleProject.getEclipsePluginProject(reactorProject).getOutputJars()
+				.stream().filter(jar -> jar.getOutputDirectory().getAbsoluteFile().equals(outputDirectory.getAbsoluteFile()))
+				.findFirst();
+		if (outputJar.isEmpty() || ".".equals(outputJar.get().getName())) {
+			return outputRelativeTarget;
+		}
+		Path bundleRoot = Path.of(project.getBuild().getDirectory(), BUNDLE_ROOT_DIRECTORY).toAbsolutePath()
+				.normalize();
+		Path target = bundleRoot.resolve(childPath).normalize();
+		if (!target.startsWith(bundleRoot)) {
+			// keeps paths working that were configured to leave the output folder, such as ../../OSGI-INF
+			return outputRelativeTarget;
+		}
+		List<File> bundleRootDirectories = new ArrayList<>();
+		if (reactorProject.getContextValue(TychoConstants.CTX_ADDITIONAL_BUNDLE_ROOT_DIRECTORIES) instanceof List<?> existing) {
+			existing.stream().filter(File.class::isInstance).map(File.class::cast).forEach(bundleRootDirectories::add);
+		}
+		if (!bundleRootDirectories.contains(bundleRoot.toFile())) {
+			bundleRootDirectories.add(bundleRoot.toFile());
+		}
+		reactorProject.setContextValue(TychoConstants.CTX_ADDITIONAL_BUNDLE_ROOT_DIRECTORIES, bundleRootDirectories);
+		return target.toFile();
 	}
 
 }
